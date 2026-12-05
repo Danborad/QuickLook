@@ -418,6 +418,7 @@ public partial class App : Application
 
         NativeMethods.QuickLook.Init();
 
+        PluginStore.PluginStoreService.ApplyPendingOperations();
         PluginManager.GetInstance();
         ViewWindowManager.GetInstance();
         KeystrokeDispatcher.GetInstance();

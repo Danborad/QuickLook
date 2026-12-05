@@ -110,7 +110,8 @@ internal class KeystrokeDispatcher : IDisposable
         {
             _isPreviewRequest = NativeMethods.QuickLook.GetFocusedWindowType() !=
                                 NativeMethods.QuickLook.FocusedWindowType.Invalid;
-            _isPreviewRequest |= WindowHelper.IsForegroundWindowBelongToSelf();
+            _isPreviewRequest |= WindowHelper.IsForegroundWindowBelongToSelf()
+                                 && !PluginStore.PluginStoreWindow.IsForegroundWindow();
         } // else (when isKeyDown is false), _isPreviewRequest retain its current state
 
         // call InvokeRoutine only when user pressed a key in a valid window, or

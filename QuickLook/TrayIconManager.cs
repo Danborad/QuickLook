@@ -63,7 +63,7 @@ internal partial class TrayIconManager : IDisposable
                 new TrayMenuItem()
                 {
                     Header = TranslationHelper.Get("Icon_GetPlugin"),
-                    Command = new RelayCommand(() => Process.Start("https://github.com/QL-Win/QuickLook/wiki/Available-Plugins")),
+                    Command = new RelayCommand(PluginStore.PluginStoreWindow.ShowWindow),
                 },
                 new TrayMenuItem()
                 {
