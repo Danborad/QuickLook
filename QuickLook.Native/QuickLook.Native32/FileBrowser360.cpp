@@ -30,6 +30,8 @@ static HHOOK ghHook360 = nullptr;
 namespace
 {
     constexpr PCWSTR FILEBROWSER360_WND_CLASS = L"360FileBrowserWndClass";
+    constexpr PCWSTR EXPLORER360_FRAME_CLASS = L"360ExplorerFrame";
+    constexpr PCWSTR EXPLORER360_VIEW_CLASS = L"360ExplorerView";
     constexpr PCWSTR SHARED_MEM_NAME = L"QUICKLOOK_FILEBROWSER360_MEM";
     constexpr PCWSTR WOW64_SHARED_MEM_NAME = L"QUICKLOOK_WOW64HOOKHELPER_MEM";
     constexpr PCWSTR HOOK_NOTIFY_MSG_NAME = L"WM_QUICKLOOK_FILEBROWSER360_HOOK_MSG";
@@ -89,6 +91,16 @@ namespace
         return StartsWithInsensitive(processName, L"360FileBrowser");
     }
 
+    bool IsFileBrowser360WindowClass(PCWSTR className)
+    {
+        if (className == nullptr || className[0] == L'\0')
+            return false;
+
+        return wcscmp(className, FILEBROWSER360_WND_CLASS) == 0 ||
+               wcscmp(className, EXPLORER360_FRAME_CLASS) == 0 ||
+               wcscmp(className, EXPLORER360_VIEW_CLASS) == 0;
+    }
+
     bool IsDefViewWindow(HWND hwnd)
     {
         if (hwnd == nullptr || !IsWindow(hwnd))
@@ -110,6 +122,34 @@ namespace
         }
         return TRUE;
     }
+    struct OwnedSearchCtx
+    {
+        HWND owner;
+        HWND found;
+    };
+
+    BOOL CALLBACK FindOwnedFrameDefViewProc(HWND hwnd, LPARAM lParam)
+    {
+        auto* ctx = reinterpret_cast<OwnedSearchCtx*>(lParam);
+        if (!IsWindowVisible(hwnd))
+            return TRUE;
+
+        if (GetWindow(hwnd, GW_OWNER) != ctx->owner)
+            return TRUE;
+
+        WCHAR className[MAX_CLASS_NAME_LEN] = { L'\0' };
+        if (GetClassNameW(hwnd, className, MAX_CLASS_NAME_LEN) == 0)
+            return TRUE;
+
+        if (wcscmp(className, EXPLORER360_FRAME_CLASS) == 0 ||
+            wcscmp(className, EXPLORER360_VIEW_CLASS) == 0)
+        {
+            EnumChildWindows(hwnd, FindVisibleDefViewProc, reinterpret_cast<LPARAM>(&ctx->found));
+            if (ctx->found != nullptr)
+                return FALSE;
+        }
+        return TRUE;
+    }
 }
 
 bool FileBrowser360::MatchWindow(HWND hwnd)
@@ -121,7 +161,7 @@ bool FileBrowser360::MatchWindow(HWND hwnd)
     if (GetClassNameW(hwnd, className, MAX_CLASS_NAME_LEN) == 0)
         return false;
 
-    if (wcscmp(className, FILEBROWSER360_WND_CLASS) != 0)
+    if (!IsFileBrowser360WindowClass(className))
         return false;
 
     if (!IsFileBrowser360Process(hwnd))
@@ -152,10 +192,17 @@ HWND FileBrowser360::FindActiveDefView(HWND hwndRoot)
     if (GetGUIThreadInfo(tid, &gti) && gti.hwndFocus != nullptr)
     {
         auto cur = gti.hwndFocus;
-        for (int depth = 0; depth < MAX_PARENT_WALK_DEPTH && cur != nullptr && cur != hwndRoot; depth++)
+        for (int depth = 0; depth < MAX_PARENT_WALK_DEPTH && cur != nullptr; depth++)
         {
-            if (IsWindowVisible(cur) && IsDefViewWindow(cur) && IsChild(hwndRoot, cur))
-                return cur;
+            if (IsWindowVisible(cur) && IsDefViewWindow(cur))
+            {
+                const auto root = GetAncestor(cur, GA_ROOT);
+                if (IsChild(hwndRoot, cur) || root == hwndRoot || GetWindow(root, GW_OWNER) == hwndRoot)
+                    return cur;
+            }
+
+            if (cur == hwndRoot)
+                break;
 
             cur = GetParent(cur);
         }
@@ -163,7 +210,12 @@ HWND FileBrowser360::FindActiveDefView(HWND hwndRoot)
 
     HWND found = nullptr;
     EnumChildWindows(hwndRoot, FindVisibleDefViewProc, reinterpret_cast<LPARAM>(&found));
-    return found;
+    if (found != nullptr)
+        return found;
+
+    OwnedSearchCtx ctx = { hwndRoot, nullptr };
+    EnumWindows(FindOwnedFrameDefViewProc, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.found;
 }
 
 void FileBrowser360::GetSelected(PWCHAR buffer)
