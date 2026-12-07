@@ -19,7 +19,8 @@
 #include "Everything.h"
 
 #include <atomic>
-#include <ole2.h>
+#include <cstring>
+#include <vector>
 
 namespace
 {
@@ -27,21 +28,159 @@ namespace
 
     constexpr DWORD CLIPBOARD_TIMEOUT_MS = 150;
     constexpr DWORD CLIPBOARD_POLL_INTERVAL_MS = 5;
+    constexpr SIZE_T MAX_SINGLE_FORMAT_BYTES = 32 * 1024 * 1024;
+    constexpr SIZE_T MAX_TOTAL_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 
-    bool ClearClipboardSafe()
+    struct ClipboardEntry
+    {
+        UINT format;
+        std::vector<BYTE> data;
+    };
+
+    bool OpenClipboardWithRetry()
     {
         const auto start = GetTickCount64();
         while (GetTickCount64() - start < CLIPBOARD_TIMEOUT_MS)
         {
             if (OpenClipboard(nullptr))
-            {
-                EmptyClipboard();
-                CloseClipboard();
                 return true;
-            }
             Sleep(CLIPBOARD_POLL_INTERVAL_MS);
         }
         return false;
+    }
+
+    bool ClearClipboardSafe()
+    {
+        if (!OpenClipboardWithRetry())
+            return false;
+
+        EmptyClipboard();
+        CloseClipboard();
+        return true;
+    }
+
+    bool IsSafeHGlobalFormat(UINT format)
+    {
+        switch (format)
+        {
+        case CF_BITMAP:
+        case CF_METAFILEPICT:
+        case CF_PALETTE:
+        case CF_ENHMETAFILE:
+        case CF_OWNERDISPLAY:
+        case CF_DSPBITMAP:
+        case CF_DSPMETAFILEPICT:
+        case CF_DSPENHMETAFILE:
+            return false;
+        default:
+            break;
+        }
+
+        if ((format >= CF_PRIVATEFIRST && format <= CF_PRIVATELAST) ||
+            (format >= CF_GDIOBJFIRST && format <= CF_GDIOBJLAST))
+        {
+            return false;
+        }
+
+        if (format >= 0xC000)
+        {
+            WCHAR name[256] = {};
+            if (GetClipboardFormatNameW(format, name, static_cast<int>(sizeof(name) / sizeof(name[0]))) > 0)
+            {
+                if (_wcsicmp(name, L"DataObject") == 0 ||
+                    _wcsicmp(name, L"Ole Private Data") == 0 ||
+                    _wcsicmp(name, L"Object Descriptor") == 0 ||
+                    _wcsicmp(name, L"Link Source") == 0 ||
+                    _wcsicmp(name, L"Link Source Descriptor") == 0 ||
+                    _wcsicmp(name, L"Embed Source") == 0 ||
+                    _wcsicmp(name, L"Embedded Object") == 0)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    bool CaptureClipboardSnapshot(std::vector<ClipboardEntry>& snapshot, bool& hadFormats)
+    {
+        snapshot.clear();
+
+        if (CountClipboardFormats() == 0)
+        {
+            hadFormats = false;
+            return true;
+        }
+
+        hadFormats = true;
+        if (!OpenClipboardWithRetry())
+            return false;
+
+        SIZE_T totalBytes = 0;
+        UINT format = 0;
+        while ((format = EnumClipboardFormats(format)) != 0)
+        {
+            if (!IsSafeHGlobalFormat(format))
+                continue;
+
+            const auto hData = GetClipboardData(format);
+            if (hData == nullptr)
+                continue;
+
+            if (GlobalFlags(hData) == GMEM_INVALID_HANDLE)
+                continue;
+
+            const SIZE_T size = GlobalSize(hData);
+            if (size == 0 || size > MAX_SINGLE_FORMAT_BYTES || totalBytes + size > MAX_TOTAL_SNAPSHOT_BYTES)
+                continue;
+
+            const auto pData = GlobalLock(hData);
+            if (pData == nullptr)
+                continue;
+
+            ClipboardEntry entry;
+            entry.format = format;
+            entry.data.resize(size);
+            std::memcpy(entry.data.data(), pData, size);
+            GlobalUnlock(hData);
+
+            totalBytes += size;
+            snapshot.push_back(std::move(entry));
+        }
+
+        CloseClipboard();
+        return true;
+    }
+
+    bool RestoreClipboardSnapshot(const std::vector<ClipboardEntry>& snapshot)
+    {
+        if (!OpenClipboardWithRetry())
+            return false;
+
+        EmptyClipboard();
+        for (const auto& entry : snapshot)
+        {
+            const auto hMem = GlobalAlloc(GMEM_MOVEABLE, entry.data.size());
+            if (hMem == nullptr)
+                continue;
+
+            const auto pMem = GlobalLock(hMem);
+            if (pMem == nullptr)
+            {
+                GlobalFree(hMem);
+                continue;
+            }
+
+            std::memcpy(pMem, entry.data.data(), entry.data.size());
+            GlobalUnlock(hMem);
+
+            if (SetClipboardData(entry.format, hMem) == nullptr)
+                GlobalFree(hMem);
+        }
+
+        CloseClipboard();
+        return true;
     }
 
     bool ReadClipboardTextLine(PWCHAR buffer)
@@ -65,6 +204,8 @@ namespace
 
         auto p = wcsstr(pText, L"\r\n");
         auto l = p == nullptr ? wcslen(pText) : static_cast<size_t>(p - pText);
+        if (l >= MAX_PATH_EX)
+            l = MAX_PATH_EX - 1;
         if (l > 0)
             wcsncpy_s(buffer, MAX_PATH_EX, pText, l);
 
@@ -109,11 +250,9 @@ void Everything::GetSelected(PWCHAR buffer)
     HWND hWin = FindWindowW(EVERYTHING_IPC_WINDOW_CLASS, NULL);
 
     if (hWin != nullptr) {
-        const auto oleHr = OleInitialize(nullptr);
-
-        CComPtr<IDataObject> clipboardBackup;
-        const bool hadClipboardFormats = CountClipboardFormats() > 0;
-        const bool backedUp = hadClipboardFormats && SUCCEEDED(OleGetClipboard(&clipboardBackup)) && clipboardBackup != nullptr;
+        std::vector<ClipboardEntry> clipboardBackup;
+        bool hadClipboardFormats = false;
+        const bool captured = CaptureClipboardSnapshot(clipboardBackup, hadClipboardFormats);
 
         const DWORD seqBefore = GetClipboardSequenceNumber();
 
@@ -135,18 +274,13 @@ void Everything::GetSelected(PWCHAR buffer)
         if (buffer[0] == L'\0')
             ReadClipboardTextLine(buffer);
 
-        if (backedUp)
+        if (GetClipboardSequenceNumber() != seqBefore)
         {
-            if (SUCCEEDED(OleSetClipboard(clipboardBackup)))
-                OleFlushClipboard();
+            if (captured && !clipboardBackup.empty())
+                RestoreClipboardSnapshot(clipboardBackup);
+            else if (captured && !hadClipboardFormats)
+                ClearClipboardSafe();
         }
-        else if (!hadClipboardFormats && GetClipboardSequenceNumber() != seqBefore)
-        {
-            ClearClipboardSafe();
-        }
-
-        if (SUCCEEDED(oleHr))
-            OleUninitialize();
     }
 }
 
