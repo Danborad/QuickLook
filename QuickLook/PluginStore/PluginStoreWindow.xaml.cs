@@ -254,7 +254,8 @@ public partial class PluginStoreWindow : Window
         BtnInstallLocal.Content = TranslationHelper.Get("PS_Btn_InstallLocal", failsafe: "Install Local .qlplugin...");
         BtnOpenFolder.Content = TranslationHelper.Get("PS_Btn_OpenPluginDir", failsafe: "Plugin Folder");
         BtnOpenWiki.Content = TranslationHelper.Get("PS_Btn_OpenWiki", failsafe: "Official Wiki");
-        BtnRefresh.Content = TranslationHelper.Get("PS_Btn_Refresh", failsafe: "Refresh");
+        BtnRefresh.Content = TranslationHelper.Get("PS_Btn_Refresh", failsafe: "Refresh Data");
+        BtnRefresh.ToolTip = TranslationHelper.Get("PS_Btn_RefreshTooltip", failsafe: "Reload online plugin catalog and rescan local plugins");
 
         TxtRestartBanner.Text = TranslationHelper.Get("PS_Banner_RestartRequired", failsafe: "Plugin changes have been staged. Restart QuickLook to take effect.");
         BtnRestartNow.Content = TranslationHelper.Get("PS_Btn_RestartNow", failsafe: "Restart QuickLook Now");
@@ -479,6 +480,16 @@ public partial class PluginStoreWindow : Window
 
         TxtDetailCategory.Text = item.CategoryLabel;
         TxtDetailStatus.Text = item.StatusBadgeText;
+        if (item.IsShowDisabledBadge || item.IsPendingRestart)
+        {
+            DetailStatusBadge.SetResourceReference(Border.BackgroundProperty, "StoreBannerBg");
+            TxtDetailStatus.SetResourceReference(TextBlock.ForegroundProperty, "StoreBannerFg");
+        }
+        else
+        {
+            DetailStatusBadge.SetResourceReference(Border.BackgroundProperty, "StoreSuccessBg");
+            TxtDetailStatus.SetResourceReference(TextBlock.ForegroundProperty, "StoreSuccessFg");
+        }
         TxtDetailVersions.Text = item.VersionSummary;
         TxtDetailVersions.Visibility = string.IsNullOrWhiteSpace(item.VersionSummary) ? Visibility.Collapsed : Visibility.Visible;
 
@@ -502,6 +513,9 @@ public partial class PluginStoreWindow : Window
         BtnDetailPrimary.Content = item.PrimaryActionText;
         BtnDetailPrimary.IsEnabled = !item.IsBusy && (item.CanInstallOrUpdate || item.CanForceReinstall || item.CanCancelPending);
         BtnDetailPrimary.Visibility = item.IsBuiltIn ? Visibility.Collapsed : Visibility.Visible;
+
+        BtnDetailToggleEnable.Content = item.ToggleEnableActionText;
+        BtnDetailToggleEnable.Visibility = item.CanToggleEnable ? Visibility.Visible : Visibility.Collapsed;
 
         BtnDetailUninstall.Visibility = item.CanUninstall ? Visibility.Visible : Visibility.Collapsed;
         BtnDetailOpenLocal.Visibility = item.CanOpenFolder ? Visibility.Visible : Visibility.Collapsed;
@@ -597,6 +611,12 @@ public partial class PluginStoreWindow : Window
             ExecuteUninstall(item);
     }
 
+    private void CardToggleEnable_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: PluginCatalogItem item })
+            ExecuteToggleEnable(item);
+    }
+
     private void CardCancelPending_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: PluginCatalogItem item })
@@ -622,6 +642,12 @@ public partial class PluginStoreWindow : Window
     {
         if (_selectedItem != null)
             ExecuteUninstall(_selectedItem);
+    }
+
+    private void BtnDetailToggleEnable_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedItem != null)
+            ExecuteToggleEnable(_selectedItem);
     }
 
     private void BtnDetailOpenLocal_Click(object sender, RoutedEventArgs e)
@@ -680,6 +706,25 @@ public partial class PluginStoreWindow : Window
         {
             item.IsBusy = false;
         }
+    }
+
+    private void ExecuteToggleEnable(PluginCatalogItem item)
+    {
+        if (item == null || !item.CanToggleEnable)
+            return;
+
+        var nextDisabled = !item.IsDisabled;
+        if (!PluginStoreService.SetPluginDisabled(item, nextDisabled, out var error))
+        {
+            item.LastError = error;
+            return;
+        }
+
+        item.LastError = string.Empty;
+        PluginStoreService.RefreshStates(_allItems);
+        UpdateSummaryStats();
+        ApplyFilters();
+        RefreshPendingBanner();
     }
 
     private void ExecuteUninstall(PluginCatalogItem item)

@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:QuickLook.Plugin.VideoViewer"
+             xmlns:audiotrack="clr-namespace:QuickLook.Plugin.VideoViewer.AudioTrack"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:mediakit="clr-namespace:WPFMediaKit.DirectShow.Controls;assembly=QuickLook.WPFMediaKit"
              x:Name="viewerPanel"
@@ -12,6 +13,7 @@
     <UserControl.Resources>
         <ResourceDictionary>
             <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+            <local:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibilityConverter" />
             <local:TimeTickToShortStringConverter x:Key="TimeTickToShortStringConverter" />
             <local:VolumeToIconConverter x:Key="VolumeToIconConverter" />
             <local:CoverArtConverter x:Key="CoverArtConverter" />
@@ -119,16 +121,23 @@
         </Grid>
 
         <Grid x:Name="videoControlContainer"
-              Height="32"
               HorizontalAlignment="Stretch"
               VerticalAlignment="Bottom">
             <Grid.Style>
                 <Style TargetType="Grid">
+                    <Setter Property="Height" Value="32" />
                     <Setter Property="Opacity" Value="1" />
                     <Style.Triggers>
                         <DataTrigger Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="True">
                             <Setter Property="Opacity" Value="0" />
                         </DataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="False" />
+                                <Condition Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Height" Value="42" />
+                        </MultiDataTrigger>
                     </Style.Triggers>
                 </Style>
             </Grid.Style>
@@ -221,6 +230,22 @@
                         </Style>
                     </Button.Style>
                 </Button>
+                <Button x:Name="buttonWaveform"
+                        Content="&#xE9E9;"
+                        DockPanel.Dock="Right"
+                        ToolTip="Waveform"
+                        Visibility="{Binding HasVideo, ElementName=viewerPanel, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
+                    <Button.Style>
+                        <Style BasedOn="{StaticResource ControlButtonStyle}" TargetType="Button">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource CaptionButtonHoverBackground}" />
+                                    <Setter Property="Foreground" Value="#FF0078D4" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
                 <Button x:Name="buttonTime"
                         Width="NaN"
                         MinWidth="37"
@@ -246,13 +271,49 @@
                         </TextBlock.Style>
                     </TextBlock>
                 </Button>
-                <Slider x:Name="sliderProgress"
-                        Delay="1"
-                        LargeChange="1"
-                        Maximum="{Binding ElementName=mediaElement, Path=MediaDuration}"
-                        SmallChange="1"
-                        Style="{StaticResource PositionSliderStyle}"
-                        Value="{Binding MediaPosition, ElementName=mediaElement}" />
+                <Grid Margin="4,0,4,0" VerticalAlignment="Center">
+                    <Slider x:Name="sliderProgress"
+                            Delay="1"
+                            LargeChange="1"
+                            Maximum="{Binding ElementName=mediaElement, Path=MediaDuration}"
+                            SmallChange="1"
+                            Value="{Binding MediaPosition, ElementName=mediaElement}">
+                        <Slider.Style>
+                            <Style BasedOn="{StaticResource PositionSliderStyle}" TargetType="Slider">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="False" />
+                                            <Condition Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Slider.Style>
+                    </Slider>
+                    <audiotrack:WaveformSeekBar x:Name="waveformSeekBar"
+                                               Height="34"
+                                               Maximum="{Binding ElementName=mediaElement, Path=MediaDuration}"
+                                               Peaks="{Binding WaveformPeaks, ElementName=viewerPanel}"
+                                               Value="{Binding MediaPosition, ElementName=mediaElement}">
+                        <audiotrack:WaveformSeekBar.Style>
+                            <Style TargetType="audiotrack:WaveformSeekBar">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="False" />
+                                            <Condition Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </audiotrack:WaveformSeekBar.Style>
+                    </audiotrack:WaveformSeekBar>
+                </Grid>
             </DockPanel>
         </Grid>
         <Grid x:Name="volumeSliderLayer"

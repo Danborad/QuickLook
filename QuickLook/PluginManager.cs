@@ -18,6 +18,7 @@
 using QuickLook.Common.ExtensionMethods;
 using QuickLook.Common.Helpers;
 using QuickLook.Common.Plugin;
+using QuickLook.PluginStore;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -32,11 +33,13 @@ namespace QuickLook;
 public sealed class PluginManager
 {
     private static PluginManager _instance;
+    private HashSet<string> _disabledPlugins = new(StringComparer.OrdinalIgnoreCase);
 
     private PluginManager()
     {
-        LoadPlugins(App.UserPluginPath);
-        LoadPlugins(Path.Combine(App.AppPath, @"QuickLook.Plugin\"));
+        ReloadDisabledPlugins();
+        LoadPlugins(App.UserPluginPath, skipDisabled: true);
+        LoadPlugins(Path.Combine(App.AppPath, @"QuickLook.Plugin\"), skipDisabled: false);
         InitLoadedPlugins();
     }
 
@@ -57,6 +60,9 @@ public sealed class PluginManager
         var matched = GetInstance()
             .LoadedPlugins.FirstOrDefault(plugin =>
             {
+                if (IsPluginDisabled(plugin))
+                    return false;
+
                 var can = false;
                 try
                 {
@@ -79,7 +85,65 @@ public sealed class PluginManager
         return (matched ?? DefaultPlugin).GetType().CreateInstance<IViewer>();
     }
 
-    private void LoadPlugins(string folder)
+    internal void ReloadDisabledPlugins()
+    {
+        _disabledPlugins = PluginStoreService.LoadDisabledPlugins();
+    }
+
+    internal bool IsPluginDisabled(IViewer plugin)
+    {
+        if (plugin == null)
+            return false;
+
+        var asmName = plugin.GetType().Assembly.GetName().Name;
+        return !string.IsNullOrEmpty(asmName) && _disabledPlugins.Contains(asmName);
+    }
+
+    internal bool TryLoadPluginFolder(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+            return false;
+
+        var dlls = Directory.GetFiles(folder, "QuickLook.Plugin.*.dll", SearchOption.TopDirectoryOnly);
+        var loadedAny = false;
+
+        foreach (var lib in dlls)
+        {
+            var asmName = Path.GetFileNameWithoutExtension(lib);
+            if (LoadedPlugins.Any(p => string.Equals(p.GetType().Assembly.GetName().Name, asmName, StringComparison.OrdinalIgnoreCase)))
+            {
+                loadedAny = true;
+                continue;
+            }
+
+            try
+            {
+                var types = Assembly.LoadFrom(lib)
+                    .GetExportedTypes()
+                    .Where(t => !t.IsInterface && !t.IsAbstract && typeof(IViewer).IsAssignableFrom(t))
+                    .ToArray();
+
+                foreach (var t in types)
+                {
+                    var instance = t.CreateInstance<IViewer>();
+                    instance.Init();
+                    LoadedPlugins.Add(instance);
+                    loadedAny = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                ProcessHelper.WriteLog($"Failed to dynamically load plugin {Path.GetFileName(lib)}: {ex}");
+            }
+        }
+
+        if (loadedAny)
+            LoadedPlugins = [.. LoadedPlugins.OrderByDescending(i => i.Priority)];
+
+        return loadedAny;
+    }
+
+    private void LoadPlugins(string folder, bool skipDisabled)
     {
         if (!Directory.Exists(folder))
             return;
@@ -90,6 +154,9 @@ public sealed class PluginManager
             .ToList()
             .ForEach(lib =>
             {
+                if (skipDisabled && IsDisabledPluginLibrary(lib))
+                    return;
+
                 try
                 {
                     Assembly.LoadFrom(lib)
@@ -126,6 +193,23 @@ public sealed class PluginManager
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
+    }
+
+    private bool IsDisabledPluginLibrary(string libPath)
+    {
+        var fileNs = Path.GetFileNameWithoutExtension(libPath);
+        if (!string.IsNullOrWhiteSpace(fileNs) && _disabledPlugins.Contains(fileNs))
+            return true;
+
+        var dir = Path.GetDirectoryName(libPath);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            var folderName = Path.GetFileName(dir);
+            if (!string.IsNullOrWhiteSpace(folderName) && _disabledPlugins.Contains(folderName))
+                return true;
+        }
+
+        return false;
     }
 
     private void InitLoadedPlugins()

@@ -38,6 +38,7 @@ internal partial class TrayIconManager : IDisposable
 
     private readonly TrayMenuItem _itemAutorun = null!;
     private readonly TrayMenuItem _itemCloseOnLostFocus = null!;
+    private readonly TrayMenuItem _itemEverythingClipboard = null!;
 
     private TrayIconManager()
     {
@@ -95,6 +96,16 @@ internal partial class TrayIconManager : IDisposable
                         SettingHelper.Set("CloseOnLostFocus", !current);
                     }),
                 },
+                _itemEverythingClipboard = new TrayMenuItem()
+                {
+                    Header = TranslationHelper.Get("Icon_EverythingClipboard", failsafe: "Everything Clipboard Fallback (Auto-Restore)"),
+                    Command = new RelayCommand(() =>
+                    {
+                        var next = !SettingHelper.Get("EverythingClipboardFallback", true);
+                        SettingHelper.Set("EverythingClipboardFallback", next);
+                        NativeMethods.QuickLook.SetEverythingClipboardFallbackEnabled(next);
+                    }),
+                },
                 new TrayMenuItem()
                 {
                     Header = TranslationHelper.Get("Icon_Restart"),
@@ -113,6 +124,7 @@ internal partial class TrayIconManager : IDisposable
         {
             _itemAutorun.IsChecked = AutoStartupHelper.IsAutorun();
             _itemCloseOnLostFocus.IsChecked = SettingHelper.Get("CloseOnLostFocus", false);
+            _itemEverythingClipboard.IsChecked = SettingHelper.Get("EverythingClipboardFallback", true);
         };
     }
 

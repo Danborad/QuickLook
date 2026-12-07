@@ -108,6 +108,7 @@ public sealed class PluginCatalogItem : INotifyPropertyChanged
     private string _expectedNamespace = string.Empty;
     private string _installPath = string.Empty;
     private PluginInstallState _installState = PluginInstallState.NotInstalled;
+    private bool _isDisabled;
     private bool _isBusy;
     private double _progressPercent;
     private string _progressText = string.Empty;
@@ -233,6 +234,12 @@ public sealed class PluginCatalogItem : INotifyPropertyChanged
         set { if (SetProperty(ref _installState, value)) NotifyComputed(); }
     }
 
+    public bool IsDisabled
+    {
+        get => _isDisabled;
+        set { if (SetProperty(ref _isDisabled, value)) NotifyComputed(); }
+    }
+
     public bool IsBusy
     {
         get => _isBusy;
@@ -269,6 +276,10 @@ public sealed class PluginCatalogItem : INotifyPropertyChanged
         || InstallState == PluginInstallState.PendingUpdate
         || InstallState == PluginInstallState.PendingUninstall;
 
+    public bool IsShowInstalledBadge => IsInstalled && !IsDisabled && !IsPendingRestart;
+
+    public bool IsShowDisabledBadge => IsInstalled && IsDisabled && !IsPendingRestart;
+
     public bool HasDownloadSource =>
         !string.IsNullOrWhiteSpace(DirectAssetUrl)
         || !string.IsNullOrWhiteSpace(ReleasesUrl)
@@ -282,6 +293,12 @@ public sealed class PluginCatalogItem : INotifyPropertyChanged
     public bool CanForceReinstall =>
         !IsBusy && !IsBuiltIn && HasDownloadSource &&
         InstallState == PluginInstallState.Installed;
+
+    public bool CanToggleEnable =>
+        !IsBusy && !IsBuiltIn &&
+        (InstallState == PluginInstallState.Installed
+         || InstallState == PluginInstallState.UpdateAvailable
+         || InstallState == PluginInstallState.PendingUpdate);
 
     public bool CanUninstall =>
         !IsBusy && !IsBuiltIn &&
@@ -375,16 +392,27 @@ public sealed class PluginCatalogItem : INotifyPropertyChanged
         }
     }
 
-    public string StatusBadgeText => InstallState switch
-    {
-        PluginInstallState.BuiltIn => TranslationHelper.Get("PS_Status_BuiltIn", failsafe: "Built-in"),
-        PluginInstallState.Installed => TranslationHelper.Get("PS_Status_Installed", failsafe: "Installed"),
-        PluginInstallState.UpdateAvailable => TranslationHelper.Get("PS_Status_UpdateAvailable", failsafe: "Update available"),
-        PluginInstallState.PendingInstall => TranslationHelper.Get("PS_Status_PendingInstall", failsafe: "Installed (Restart required)"),
-        PluginInstallState.PendingUpdate => TranslationHelper.Get("PS_Status_PendingUpdate", failsafe: "Updated (Restart required)"),
-        PluginInstallState.PendingUninstall => TranslationHelper.Get("PS_Status_PendingUninstall", failsafe: "Uninstall pending restart"),
-        _ => TranslationHelper.Get("PS_Status_NotInstalled", failsafe: "Available"),
-    };
+    public string StatusBadgeText => IsPendingRestart
+        ? InstallState switch
+        {
+            PluginInstallState.PendingInstall => TranslationHelper.Get("PS_Status_PendingInstall", failsafe: "Installed (Restart required)"),
+            PluginInstallState.PendingUpdate => TranslationHelper.Get("PS_Status_PendingUpdate", failsafe: "Updated (Restart required)"),
+            PluginInstallState.PendingUninstall => TranslationHelper.Get("PS_Status_PendingUninstall", failsafe: "Uninstall pending restart"),
+            _ => TranslationHelper.Get("PS_Status_NotInstalled", failsafe: "Available"),
+        }
+        : IsDisabled
+            ? TranslationHelper.Get("PS_Status_Disabled", failsafe: "Disabled")
+            : InstallState switch
+            {
+                PluginInstallState.BuiltIn => TranslationHelper.Get("PS_Status_BuiltIn", failsafe: "Built-in"),
+                PluginInstallState.Installed => TranslationHelper.Get("PS_Status_Installed", failsafe: "Installed"),
+                PluginInstallState.UpdateAvailable => TranslationHelper.Get("PS_Status_UpdateAvailable", failsafe: "Update available"),
+                _ => TranslationHelper.Get("PS_Status_NotInstalled", failsafe: "Available"),
+            };
+
+    public string ToggleEnableActionText => IsDisabled
+        ? TranslationHelper.Get("PS_Btn_Enable", failsafe: "Enable")
+        : TranslationHelper.Get("PS_Btn_Disable", failsafe: "Disable");
 
     public string PrimaryActionText => InstallState switch
     {
@@ -448,12 +476,16 @@ public sealed class PluginCatalogItem : INotifyPropertyChanged
         OnPropertyChanged(nameof(VersionSummary));
         OnPropertyChanged(nameof(StatusBadgeText));
         OnPropertyChanged(nameof(PrimaryActionText));
+        OnPropertyChanged(nameof(ToggleEnableActionText));
         OnPropertyChanged(nameof(UninstallActionText));
         OnPropertyChanged(nameof(IsInstalled));
         OnPropertyChanged(nameof(IsPendingRestart));
+        OnPropertyChanged(nameof(IsShowInstalledBadge));
+        OnPropertyChanged(nameof(IsShowDisabledBadge));
         OnPropertyChanged(nameof(HasDownloadSource));
         OnPropertyChanged(nameof(CanInstallOrUpdate));
         OnPropertyChanged(nameof(CanForceReinstall));
+        OnPropertyChanged(nameof(CanToggleEnable));
         OnPropertyChanged(nameof(CanUninstall));
         OnPropertyChanged(nameof(CanCancelPending));
         OnPropertyChanged(nameof(CanOpenFolder));

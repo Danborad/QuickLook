@@ -55,6 +55,7 @@ internal sealed class PluginStoreService
 
     public static string StagingRoot => Path.Combine(App.UserPluginPath, ".staging");
     public static string PendingOpsFilePath => Path.Combine(App.UserPluginPath, ".pending_ops.json");
+    public static string DisabledPluginsFilePath => Path.Combine(App.UserPluginPath, ".disabled_plugins.json");
     private static string CacheFilePath => Path.Combine(App.LocalDataPath, "PluginStore", "catalog_cache.json");
 
     static PluginStoreService()
@@ -120,6 +121,7 @@ internal sealed class PluginStoreService
                     {
                         if (Directory.Exists(targetDir))
                             Directory.Delete(targetDir, true);
+                        RemoveDisabledNamespace(op.Namespace);
                     }
                     else if (op.OpType == PendingPluginOpType.Install || op.OpType == PendingPluginOpType.Update)
                     {
@@ -175,6 +177,85 @@ internal sealed class PluginStoreService
 
         var json = JsonConvert.SerializeObject(ops, Newtonsoft.Json.Formatting.Indented);
         File.WriteAllText(PendingOpsFilePath, json);
+    }
+
+    public static HashSet<string> LoadDisabledPlugins()
+    {
+        try
+        {
+            if (!File.Exists(DisabledPluginsFilePath))
+                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var json = File.ReadAllText(DisabledPluginsFilePath);
+            var list = JsonConvert.DeserializeObject<List<string>>(json) ?? [];
+            return new HashSet<string>(
+                list.Where(s => !string.IsNullOrWhiteSpace(s)),
+                StringComparer.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static void SaveDisabledPlugins(HashSet<string> disabled)
+    {
+        Directory.CreateDirectory(App.UserPluginPath);
+        if (disabled == null || disabled.Count == 0)
+        {
+            TryDeleteFile(DisabledPluginsFilePath);
+            return;
+        }
+
+        var ordered = disabled.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
+        var json = JsonConvert.SerializeObject(ordered, Newtonsoft.Json.Formatting.Indented);
+        File.WriteAllText(DisabledPluginsFilePath, json);
+    }
+
+    private static void RemoveDisabledNamespace(string ns)
+    {
+        if (string.IsNullOrWhiteSpace(ns))
+            return;
+
+        var set = LoadDisabledPlugins();
+        if (set.Remove(ns))
+            SaveDisabledPlugins(set);
+    }
+
+    public static bool SetPluginDisabled(PluginCatalogItem item, bool disabled, out string error)
+    {
+        error = string.Empty;
+        if (item == null || item.IsBuiltIn)
+        {
+            error = TranslationHelper.Get("PS_Err_BuiltInDisableProtected", failsafe: "Built-in core plugins cannot be disabled.");
+            return false;
+        }
+
+        var ns = !string.IsNullOrWhiteSpace(item.InstalledNamespace)
+            ? item.InstalledNamespace
+            : (!string.IsNullOrWhiteSpace(item.InstallPath) ? Path.GetFileName(item.InstallPath) : item.ExpectedNamespace);
+
+        if (string.IsNullOrWhiteSpace(ns))
+        {
+            error = TranslationHelper.Get("PS_Err_MissingNamespace", failsafe: "Unable to determine plugin namespace.");
+            return false;
+        }
+
+        var set = LoadDisabledPlugins();
+        if (disabled)
+            set.Add(ns);
+        else
+            set.Remove(ns);
+
+        SaveDisabledPlugins(set);
+
+        var pm = PluginManager.GetInstance();
+        pm.ReloadDisabledPlugins();
+
+        if (!disabled && !string.IsNullOrWhiteSpace(item.InstallPath))
+            pm.TryLoadPluginFolder(item.InstallPath);
+
+        return true;
     }
 
     public static List<InstalledPluginInfo> ScanInstalledPlugins()
@@ -335,11 +416,13 @@ internal sealed class PluginStoreService
     {
         var installed = ScanInstalledPlugins();
         var pendingOps = LoadPendingOps();
+        var disabledPlugins = LoadDisabledPlugins();
 
         // Reset runtime fields on existing catalog items before re-matching
         foreach (var item in items)
         {
             item.IsBuiltIn = false;
+            item.IsDisabled = false;
             item.InstalledVersion = string.Empty;
             item.InstalledNamespace = string.Empty;
             item.InstallPath = string.Empty;
@@ -374,7 +457,7 @@ internal sealed class PluginStoreService
             if (match != null)
             {
                 matchedInstalled.Add(match);
-                ApplyInstalledInfoToItem(item, match);
+                ApplyInstalledInfoToItem(item, match, disabledPlugins);
             }
         }
 
@@ -390,7 +473,7 @@ internal sealed class PluginStoreService
                 ExpectedNamespace = inst.Namespace,
                 OriginalDescription = inst.Description,
             };
-            ApplyInstalledInfoToItem(extra, inst);
+            ApplyInstalledInfoToItem(extra, inst, disabledPlugins);
             PluginCatalogZh.Enrich(extra);
             items.Add(extra);
         }
@@ -433,12 +516,13 @@ internal sealed class PluginStoreService
         }
     }
 
-    private static void ApplyInstalledInfoToItem(PluginCatalogItem item, InstalledPluginInfo inst)
+    private static void ApplyInstalledInfoToItem(PluginCatalogItem item, InstalledPluginInfo inst, HashSet<string> disabledPlugins)
     {
         item.IsBuiltIn = inst.IsBuiltIn;
         item.InstalledVersion = inst.Version;
         item.InstalledNamespace = inst.Namespace;
         item.InstallPath = inst.InstallPath;
+        item.IsDisabled = !inst.IsBuiltIn && (disabledPlugins?.Contains(inst.Namespace) ?? false);
 
         if (inst.IsBuiltIn)
         {
@@ -791,6 +875,8 @@ internal sealed class PluginStoreService
             // Installed in current session and not loaded by PluginManager yet -> safe to delete immediately
             ops.Remove(pendingInstall);
             SavePendingOps(ops);
+            RemoveDisabledNamespace(ns);
+            PluginManager.GetInstance().ReloadDisabledPlugins();
             TryDeleteDirectory(targetDir);
             return true;
         }

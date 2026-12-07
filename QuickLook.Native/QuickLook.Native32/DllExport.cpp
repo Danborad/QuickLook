@@ -23,6 +23,7 @@
 #include "MultiCommander.h"
 #include "IDMan.h"
 #include "DeskBox.h"
+#include "Everything.h"
 
 #define EXPORT extern "C" __declspec(dllexport)
 
@@ -43,4 +44,9 @@ EXPORT Shell32::FocusedWindowType GetFocusedWindowType()
 EXPORT void GetCurrentSelection(PWCHAR buffer)
 {
     Shell32::GetCurrentSelection(buffer);
+}
+
+EXPORT void SetEverythingClipboardFallbackEnabled(BOOL enabled)
+{
+    Everything::SetClipboardFallbackEnabled(enabled != FALSE);
 }

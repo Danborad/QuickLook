@@ -25,8 +25,6 @@ class Everything
 public:
     static void GetSelected(PWCHAR buffer);
     static bool MatchClass(PWCHAR classBuffer);
-
-private:
-    static void backupClipboard();
-    static void restoreClipboard();
+    static void SetClipboardFallbackEnabled(bool enabled);
+    static bool IsClipboardFallbackEnabled();
 };

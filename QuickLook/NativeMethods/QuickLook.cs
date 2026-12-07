@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using QuickLook.Common.Helpers;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -41,6 +42,10 @@ internal static class QuickLook
         CallingConvention = CallingConvention.Cdecl)]
     private static extern void GetCurrentSelectionNative_32([MarshalAs(UnmanagedType.LPWStr)] StringBuilder sb);
 
+    [DllImport("QuickLook.Native32.dll", EntryPoint = "SetEverythingClipboardFallbackEnabled",
+        CallingConvention = CallingConvention.Cdecl)]
+    private static extern void SetEverythingClipboardFallbackEnabledNative_32([MarshalAs(UnmanagedType.Bool)] bool enabled);
+
     [DllImport("QuickLook.Native64.dll", EntryPoint = "Init",
         CallingConvention = CallingConvention.Cdecl)]
     private static extern void Init_64();
@@ -52,6 +57,10 @@ internal static class QuickLook
     [DllImport("QuickLook.Native64.dll", EntryPoint = "GetCurrentSelection",
         CallingConvention = CallingConvention.Cdecl)]
     private static extern void GetCurrentSelectionNative_64([MarshalAs(UnmanagedType.LPWStr)] StringBuilder sb);
+
+    [DllImport("QuickLook.Native64.dll", EntryPoint = "SetEverythingClipboardFallbackEnabled",
+        CallingConvention = CallingConvention.Cdecl)]
+    private static extern void SetEverythingClipboardFallbackEnabledNative_64([MarshalAs(UnmanagedType.Bool)] bool enabled);
 
     [DllImport("QuickLook.NativeArm64.dll", EntryPoint = "Init",
     CallingConvention = CallingConvention.Cdecl)]
@@ -65,6 +74,10 @@ internal static class QuickLook
         CallingConvention = CallingConvention.Cdecl)]
     private static extern void GetCurrentSelectionNative_arm64([MarshalAs(UnmanagedType.LPWStr)] StringBuilder sb);
 
+    [DllImport("QuickLook.NativeArm64.dll", EntryPoint = "SetEverythingClipboardFallbackEnabled",
+        CallingConvention = CallingConvention.Cdecl)]
+    private static extern void SetEverythingClipboardFallbackEnabledNative_arm64([MarshalAs(UnmanagedType.Bool)] bool enabled);
+
     internal static void Init()
     {
         try
@@ -75,7 +88,26 @@ internal static class QuickLook
                 Init_64();
             else
                 Init_32();
+
+            SetEverythingClipboardFallbackEnabled(SettingHelper.Get("EverythingClipboardFallback", true));
         } catch (Exception e)
+        {
+            Debug.WriteLine(e);
+        }
+    }
+
+    internal static void SetEverythingClipboardFallbackEnabled(bool enabled)
+    {
+        try
+        {
+            if (App.IsArm64)
+                SetEverythingClipboardFallbackEnabledNative_arm64(enabled);
+            else if (App.Is64Bit)
+                SetEverythingClipboardFallbackEnabledNative_64(enabled);
+            else
+                SetEverythingClipboardFallbackEnabledNative_32(enabled);
+        }
+        catch (Exception e)
         {
             Debug.WriteLine(e);
         }

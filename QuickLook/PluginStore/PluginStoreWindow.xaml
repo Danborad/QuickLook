@@ -365,10 +365,20 @@
                                                     Padding="7,2"
                                                     Background="{DynamicResource StoreSuccessBg}"
                                                     CornerRadius="4"
-                                                    Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}">
+                                                    Visibility="{Binding IsShowInstalledBadge, Converter={StaticResource BoolToVis}}">
                                                 <TextBlock FontSize="11"
                                                            FontWeight="SemiBold"
                                                            Foreground="{DynamicResource StoreSuccessFg}"
+                                                           Text="{Binding StatusBadgeText}" />
+                                            </Border>
+                                            <Border Margin="6,0,0,0"
+                                                    Padding="7,2"
+                                                    Background="{DynamicResource StoreBannerBg}"
+                                                    CornerRadius="4"
+                                                    Visibility="{Binding IsShowDisabledBadge, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource StoreBannerFg}"
                                                            Text="{Binding StatusBadgeText}" />
                                             </Border>
                                             <Border Margin="6,0,0,0"
@@ -443,6 +453,11 @@
                                                 Style="{StaticResource PrimaryButtonStyle}"
                                                 Visibility="{Binding CanInstallOrUpdate, Converter={StaticResource BoolToVis}}" />
                                         <Button Margin="0,0,0,6"
+                                                Click="CardToggleEnable_Click"
+                                                Content="{Binding ToggleEnableActionText}"
+                                                Style="{StaticResource FlatButtonStyle}"
+                                                Visibility="{Binding CanToggleEnable, Converter={StaticResource BoolToVis}}" />
+                                        <Button Margin="0,0,0,6"
                                                 Click="CardUninstall_Click"
                                                 Content="{Binding UninstallActionText}"
                                                 Style="{StaticResource DangerButtonStyle}"
@@ -513,7 +528,8 @@
                                                FontSize="11.5"
                                                Foreground="{DynamicResource StoreTagFg}" />
                                 </Border>
-                                <Border Margin="0,0,6,6"
+                                <Border x:Name="DetailStatusBadge"
+                                        Margin="0,0,6,6"
                                         Padding="8,3"
                                         Background="{DynamicResource StoreSuccessBg}"
                                         CornerRadius="4">
@@ -601,6 +617,10 @@
                                         Margin="0,0,0,8"
                                         Click="BtnDetailPrimary_Click"
                                         Style="{StaticResource PrimaryButtonStyle}" />
+                                <Button x:Name="BtnDetailToggleEnable"
+                                        Margin="0,0,0,8"
+                                        Click="BtnDetailToggleEnable_Click"
+                                        Style="{StaticResource FlatButtonStyle}" />
                                 <Button x:Name="BtnDetailUninstall"
                                         Margin="0,0,0,8"
                                         Click="BtnDetailUninstall_Click"
