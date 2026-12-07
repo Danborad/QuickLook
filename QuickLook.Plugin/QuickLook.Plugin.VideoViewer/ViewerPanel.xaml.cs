@@ -54,13 +54,18 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
     private MidiPlayer _midiPlayer;
 
     private bool _hasVideo;
+    private bool _hasAudio;
     private bool _isPlaying;
     private bool _wasPlaying;
     private bool _shouldLoop;
     private bool _useHardwareAcceleration;
     private bool _showWaveform;
+    private bool _showAudioWaveform;
+    private bool _showVideoWaveform;
+    private bool _waveformUnavailable;
     private float[] _waveformPeaks;
     private string _currentMediaPath;
+    private double _currentMediaDurationSeconds;
     private CancellationTokenSource _waveformCts;
 
     public ViewerPanel(ContextObject context)
@@ -86,7 +91,9 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
 
         ShouldLoop = SettingHelper.Get("ShouldLoop", false, "QuickLook.Plugin.VideoViewer");
         UseHardwareAcceleration = SettingHelper.Get("UseHardwareAcceleration", false, "QuickLook.Plugin.VideoViewer");
-        ShowWaveform = SettingHelper.Get("ShowWaveform", false, "QuickLook.Plugin.VideoViewer");
+        _showAudioWaveform = SettingHelper.Get("ShowWaveform", false, "QuickLook.Plugin.VideoViewer");
+        _showVideoWaveform = SettingHelper.Get("ShowVideoWaveform", false, "QuickLook.Plugin.VideoViewer");
+        ShowWaveform = _showAudioWaveform;
 
         // Apply persisted HW/SW mode to the underlying player if supported.
         HardwareAccelerationModeChanged(UseHardwareAcceleration);
@@ -142,6 +149,18 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         }
     }
 
+    public bool HasAudio
+    {
+        get => _hasAudio;
+        private set
+        {
+            if (value == _hasAudio) return;
+            _hasAudio = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsWaveformVisible));
+        }
+    }
+
     public bool IsPlaying
     {
         get => _isPlaying;
@@ -183,8 +202,22 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
             if (value == _showWaveform) return;
             _showWaveform = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(IsWaveformVisible));
         }
     }
+
+    private bool WaveformUnavailable
+    {
+        get => _waveformUnavailable;
+        set
+        {
+            if (value == _waveformUnavailable) return;
+            _waveformUnavailable = value;
+            OnPropertyChanged(nameof(IsWaveformVisible));
+        }
+    }
+
+    public bool IsWaveformVisible => ShowWaveform && HasAudio && !WaveformUnavailable;
 
     public float[] WaveformPeaks
     {
@@ -215,7 +248,8 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         SettingHelper.Set("VolumeDouble", LinearVolume, "QuickLook.Plugin.VideoViewer");
         SettingHelper.Set("ShouldLoop", ShouldLoop, "QuickLook.Plugin.VideoViewer");
         SettingHelper.Set("UseHardwareAcceleration", UseHardwareAcceleration, "QuickLook.Plugin.VideoViewer");
-        SettingHelper.Set("ShowWaveform", ShowWaveform, "QuickLook.Plugin.VideoViewer");
+        SettingHelper.Set("ShowWaveform", _showAudioWaveform, "QuickLook.Plugin.VideoViewer");
+        SettingHelper.Set("ShowVideoWaveform", _showVideoWaveform, "QuickLook.Plugin.VideoViewer");
 
         _waveformCts?.Cancel();
         _waveformCts?.Dispose();
@@ -264,6 +298,12 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
             return;
 
         HasVideo = mediaElement.HasVideo;
+        ShowWaveform = HasVideo ? _showVideoWaveform : _showAudioWaveform;
+
+        if (ShowWaveform && HasAudio && WaveformPeaks == null && !WaveformUnavailable && _midiPlayer == null && !string.IsNullOrEmpty(_currentMediaPath))
+        {
+            StartWaveformExtraction(_currentMediaPath, _currentMediaDurationSeconds);
+        }
 
         _context.IsBusy = false;
     }
@@ -473,15 +513,24 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
     private void ToggleWaveform(object sender, EventArgs e)
     {
         ShowWaveform = !ShowWaveform;
-        SettingHelper.Set("ShowWaveform", ShowWaveform, "QuickLook.Plugin.VideoViewer");
-
-        if (ShowWaveform && WaveformPeaks == null && !HasVideo && _midiPlayer == null && !string.IsNullOrEmpty(_currentMediaPath))
+        if (HasVideo)
         {
-            StartWaveformExtraction(_currentMediaPath);
+            _showVideoWaveform = ShowWaveform;
+            SettingHelper.Set("ShowVideoWaveform", _showVideoWaveform, "QuickLook.Plugin.VideoViewer");
+        }
+        else
+        {
+            _showAudioWaveform = ShowWaveform;
+            SettingHelper.Set("ShowWaveform", _showAudioWaveform, "QuickLook.Plugin.VideoViewer");
+        }
+
+        if (ShowWaveform && HasAudio && WaveformPeaks == null && !WaveformUnavailable && _midiPlayer == null && !string.IsNullOrEmpty(_currentMediaPath))
+        {
+            StartWaveformExtraction(_currentMediaPath, _currentMediaDurationSeconds);
         }
     }
 
-    private void StartWaveformExtraction(string path)
+    private void StartWaveformExtraction(string path, double durationSeconds)
     {
         _waveformCts?.Cancel();
         _waveformCts?.Dispose();
@@ -490,14 +539,19 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
 
         _ = Task.Run(async () =>
         {
-            var peaks = await AudioWaveformExtractor.ExtractAsync(path, 220, ct).ConfigureAwait(false);
-            if (ct.IsCancellationRequested || peaks == null)
+            var peaks = await AudioWaveformExtractor.ExtractAsync(path, 220, durationSeconds, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested)
                 return;
 
             await Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (!ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested)
+                    return;
+
+                if (peaks != null)
                     WaveformPeaks = peaks;
+                else
+                    WaveformUnavailable = true;
             }));
         }, ct);
     }
@@ -538,24 +592,29 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
     public void LoadAndPlay(string path, MediaInfoNative info)
     {
         _currentMediaPath = path;
+        _currentMediaDurationSeconds = double.TryParse(info?.Get(StreamKind.General, 0, "Duration"), NumberStyles.Float, CultureInfo.InvariantCulture, out var durationMs) && durationMs > 0
+            ? durationMs / 1000d
+            : 0d;
         WaveformPeaks = null;
+        WaveformUnavailable = false;
         HasVideo = !string.IsNullOrWhiteSpace(info?.Get(StreamKind.Video, 0, "Format"));
+        string audioCodec = info?.Get(StreamKind.Audio, 0, "Format");
 
         // Detect whether it is other playback formats
-        if (!HasVideo)
+        if (!HasVideo && (audioCodec?.Equals("MIDI", StringComparison.OrdinalIgnoreCase) ?? false))
         {
-            string audioCodec = info?.Get(StreamKind.Audio, 0, "Format");
-
-            if (audioCodec?.Equals("MIDI", StringComparison.OrdinalIgnoreCase) ?? false)
-            {
-                _midiPlayer = new MidiPlayer(this, _context);
-                _midiPlayer.LoadAndPlay(path);
-                return; // Midi player will handle the playback at all
-            }
-
-            if (ShowWaveform)
-                StartWaveformExtraction(path);
+            HasAudio = false;
+            ShowWaveform = false;
+            _midiPlayer = new MidiPlayer(this, _context);
+            _midiPlayer.LoadAndPlay(path);
+            return; // Midi player will handle the playback at all
         }
+
+        HasAudio = !string.IsNullOrWhiteSpace(audioCodec) || !HasVideo;
+        ShowWaveform = HasVideo ? _showVideoWaveform : _showAudioWaveform;
+
+        if (ShowWaveform && HasAudio)
+            StartWaveformExtraction(path, _currentMediaDurationSeconds);
 
         UpdateMeta(path, info);
 

@@ -31,6 +31,15 @@ internal static class AudioWaveformExtractor
     private const uint MF_VERSION_WIN7 = 0x00020070;
     private const uint MF_VERSION_VISTA = 0x00010070;
     private const uint MFSTARTUP_NOSOCKET = 0x1;
+    private const double LongMediaThresholdSeconds = 15d * 60d;
+    private const ushort VT_I8 = 20;
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PropVariantI8
+    {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public long hVal;
+    }
 
     private static readonly Guid MF_MT_MAJOR_TYPE = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
     private static readonly Guid MFMediaType_Audio = new("73647561-0000-0010-8000-00aa00389b71");
@@ -38,12 +47,12 @@ internal static class AudioWaveformExtractor
     private static readonly Guid MFAudioFormat_PCM = new("00000001-0000-0010-8000-00aa00389b71");
     private static readonly Guid MF_MT_AUDIO_BITS_PER_SAMPLE = new("f2deb57f-40fa-4764-aa33-ed4f2d1ff669");
 
-    public static Task<float[]> ExtractAsync(string path, int bucketCount = 220, CancellationToken ct = default)
+    public static Task<float[]> ExtractAsync(string path, int bucketCount = 220, double durationSeconds = 0d, CancellationToken ct = default)
     {
-        return Task.Run(() => ExtractInternal(path, bucketCount, ct), ct);
+        return Task.Run(() => ExtractInternal(path, bucketCount, durationSeconds, ct), ct);
     }
 
-    private static float[] ExtractInternal(string path, int bucketCount, CancellationToken ct)
+    private static float[] ExtractInternal(string path, int bucketCount, double durationSeconds, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(path) || bucketCount <= 0)
             return null;
@@ -84,6 +93,9 @@ internal static class AudioWaveformExtractor
 
             if (reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM, IntPtr.Zero, outputType) < 0)
                 return null;
+
+            if (durationSeconds > LongMediaThresholdSeconds)
+                return ExtractBySeeking(reader, bucketCount, durationSeconds, ct);
 
             var rawChunks = new List<float>(4096);
             const int samplesPerChunk = 2048;
@@ -168,7 +180,6 @@ internal static class AudioWaveformExtractor
                 return null;
 
             var result = new float[bucketCount];
-            float maxGlobal = 0f;
 
             for (var b = 0; b < bucketCount; b++)
             {
@@ -185,18 +196,9 @@ internal static class AudioWaveformExtractor
                 }
 
                 result[b] = peak;
-                if (peak > maxGlobal)
-                    maxGlobal = peak;
             }
 
-            // Gentle normalization if track is very quiet, without over-amplifying silence
-            if (maxGlobal > 0.02f && maxGlobal < 0.85f)
-            {
-                var scale = 0.92f / maxGlobal;
-                for (var i = 0; i < result.Length; i++)
-                    result[i] = Math.Min(1f, result[i] * scale);
-            }
-
+            NormalizePeaks(result);
             return result;
         }
         catch (Exception ex)
@@ -212,6 +214,135 @@ internal static class AudioWaveformExtractor
                 Marshal.ReleaseComObject(reader);
             if (mfStarted)
                 MFShutdown();
+        }
+    }
+
+    private static float[] ExtractBySeeking(IMFSourceReader reader, int bucketCount, double durationSeconds, CancellationToken ct)
+    {
+        var result = new float[bucketCount];
+        var anySample = false;
+
+        for (var b = 0; b < bucketCount; b++)
+        {
+            if (ct.IsCancellationRequested)
+                return null;
+
+            var targetSec = (b + 0.5d) * durationSeconds / bucketCount;
+            var hnsPos = (long)(targetSec * 10_000_000d);
+
+            int seekHr;
+            unsafe
+            {
+                PropVariantI8 pv = new() { vt = VT_I8, hVal = hnsPos };
+                var guidNull = Guid.Empty;
+                seekHr = reader.SetCurrentPosition(ref guidNull, (IntPtr)(&pv));
+            }
+
+            if (seekHr < 0)
+            {
+                if (b == 0)
+                    return null;
+                continue;
+            }
+
+            float bucketPeak = 0f;
+            var reads = 0;
+            while (reads < 2 && !ct.IsCancellationRequested)
+            {
+                var hr = reader.ReadSample(
+                    MF_SOURCE_READER_FIRST_AUDIO_STREAM,
+                    0,
+                    out _,
+                    out var flags,
+                    out _,
+                    out var sample);
+
+                if (hr < 0)
+                    break;
+
+                if (sample != null)
+                {
+                    try
+                    {
+                        var samplePeak = ExtractSamplePeak(sample);
+                        if (samplePeak > bucketPeak)
+                            bucketPeak = samplePeak;
+                        anySample = true;
+                        reads++;
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(sample);
+                    }
+                }
+
+                if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+                    break;
+            }
+
+            result[b] = bucketPeak;
+        }
+
+        if (ct.IsCancellationRequested || !anySample)
+            return null;
+
+        NormalizePeaks(result);
+        return result;
+    }
+
+    private static float ExtractSamplePeak(IMFSample sample)
+    {
+        if (sample.ConvertToContiguousBuffer(out var buffer) < 0 || buffer == null)
+            return 0f;
+
+        try
+        {
+            if (buffer.Lock(out var ptr, out _, out var currentLength) < 0 || ptr == IntPtr.Zero || currentLength < 2)
+                return 0f;
+
+            try
+            {
+                var totalShorts = (int)(currentLength / 2);
+                float peak = 0f;
+                unsafe
+                {
+                    var pcm = (short*)ptr.ToPointer();
+                    for (var i = 0; i < totalShorts; i += 2)
+                    {
+                        var s = pcm[i];
+                        var abs = s == short.MinValue ? 1f : Math.Abs((int)s) / 32768f;
+                        if (abs > peak)
+                            peak = abs;
+                    }
+                }
+                return peak;
+            }
+            finally
+            {
+                buffer.Unlock();
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(buffer);
+        }
+    }
+
+    private static void NormalizePeaks(float[] result)
+    {
+        float maxGlobal = 0f;
+        for (var i = 0; i < result.Length; i++)
+        {
+            if (result[i] > maxGlobal)
+                maxGlobal = result[i];
+        }
+
+        // Gentle normalization if track is very quiet, without over-amplifying silence
+        if (maxGlobal > 0.02f && maxGlobal < 0.85f)
+        {
+            var scale = 0.92f / maxGlobal;
+            for (var i = 0; i < result.Length; i++)
+                result[i] = Math.Min(1f, result[i] * scale);
         }
     }
 

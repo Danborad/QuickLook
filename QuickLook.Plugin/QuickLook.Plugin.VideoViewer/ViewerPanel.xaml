@@ -131,13 +131,9 @@
                         <DataTrigger Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="True">
                             <Setter Property="Opacity" Value="0" />
                         </DataTrigger>
-                        <MultiDataTrigger>
-                            <MultiDataTrigger.Conditions>
-                                <Condition Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="False" />
-                                <Condition Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True" />
-                            </MultiDataTrigger.Conditions>
+                        <DataTrigger Binding="{Binding IsWaveformVisible, ElementName=viewerPanel}" Value="True">
                             <Setter Property="Height" Value="42" />
-                        </MultiDataTrigger>
+                        </DataTrigger>
                     </Style.Triggers>
                 </Style>
             </Grid.Style>
@@ -231,20 +227,55 @@
                     </Button.Style>
                 </Button>
                 <Button x:Name="buttonWaveform"
-                        Content="&#xE9E9;"
                         DockPanel.Dock="Right"
+                        Style="{StaticResource ControlButtonStyle}"
                         ToolTip="Waveform"
-                        Visibility="{Binding HasVideo, ElementName=viewerPanel, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
-                    <Button.Style>
-                        <Style BasedOn="{StaticResource ControlButtonStyle}" TargetType="Button">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True">
-                                    <Setter Property="Background" Value="{DynamicResource CaptionButtonHoverBackground}" />
-                                    <Setter Property="Foreground" Value="#FF0078D4" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
+                        Visibility="{Binding HasAudio, ElementName=viewerPanel, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <Grid Width="16"
+                          Height="18"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center">
+                        <Path Width="14"
+                              Height="12"
+                              Margin="0,1,0,3"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Data="M 1,4.5 L 1,7.5 M 4,2 L 4,10 M 7,0.5 L 7,11.5 M 10,2.5 L 10,9.5 M 13,4.5 L 13,7.5"
+                              SnapsToDevicePixels="False"
+                              StrokeEndLineCap="Round"
+                              StrokeStartLineCap="Round"
+                              StrokeThickness="1.5">
+                            <Path.Style>
+                                <Style TargetType="Path">
+                                    <Setter Property="Stroke" Value="{DynamicResource CaptionButtonIconForeground}" />
+                                    <Setter Property="Opacity" Value="0.85" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True">
+                                            <Setter Property="Stroke" Value="#FF0078D4" />
+                                            <Setter Property="Opacity" Value="1" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Path.Style>
+                        </Path>
+                        <Border Width="6"
+                                Height="2"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Bottom"
+                                Background="#FF0078D4"
+                                CornerRadius="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                        </Border>
+                    </Grid>
                 </Button>
                 <Button x:Name="buttonTime"
                         Width="NaN"
@@ -282,13 +313,9 @@
                             <Style BasedOn="{StaticResource PositionSliderStyle}" TargetType="Slider">
                                 <Setter Property="Visibility" Value="Visible" />
                                 <Style.Triggers>
-                                    <MultiDataTrigger>
-                                        <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="False" />
-                                            <Condition Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True" />
-                                        </MultiDataTrigger.Conditions>
+                                    <DataTrigger Binding="{Binding IsWaveformVisible, ElementName=viewerPanel}" Value="True">
                                         <Setter Property="Visibility" Value="Collapsed" />
-                                    </MultiDataTrigger>
+                                    </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Slider.Style>
@@ -302,13 +329,9 @@
                             <Style TargetType="audiotrack:WaveformSeekBar">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <MultiDataTrigger>
-                                        <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="False" />
-                                            <Condition Binding="{Binding ShowWaveform, ElementName=viewerPanel}" Value="True" />
-                                        </MultiDataTrigger.Conditions>
+                                    <DataTrigger Binding="{Binding IsWaveformVisible, ElementName=viewerPanel}" Value="True">
                                         <Setter Property="Visibility" Value="Visible" />
-                                    </MultiDataTrigger>
+                                    </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </audiotrack:WaveformSeekBar.Style>
@@ -321,10 +344,19 @@
               Visibility="Collapsed">
             <Grid Width="130"
                   Height="32"
-                  Margin="0,0,0,32"
                   HorizontalAlignment="Right"
                   VerticalAlignment="Bottom"
                   Background="{DynamicResource CaptionButtonHoverBackground}">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Margin" Value="0,0,0,32" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsWaveformVisible, ElementName=viewerPanel}" Value="True">
+                                <Setter Property="Margin" Value="0,0,0,42" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
                 <Slider Width="110"
                         Maximum="1"
                         Style="{StaticResource CustomSliderStyle}"
