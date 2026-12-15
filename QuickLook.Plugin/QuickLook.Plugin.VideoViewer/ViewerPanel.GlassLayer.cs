@@ -79,7 +79,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
             var colorOverlayVisibilityProperty = glassLayerType.GetField("ColorOverlayVisibilityProperty", BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
                 ?? throw new InvalidOperationException("ColorOverlayVisibilityProperty not found.");
 
-            Binding colorOverlayVisibilityBinding = new(nameof(HasVideo))
+            Binding colorOverlayVisibilityBinding = new(nameof(ShowControlGlass))
             {
                 ElementName = nameof(viewerPanel),
                 Converter = (BooleanToVisibilityConverter)Resources[nameof(BooleanToVisibilityConverter)]
@@ -87,11 +87,11 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
 
             setBindingMethod.Invoke(glassLayerInstance, [colorOverlayVisibilityProperty, colorOverlayVisibilityBinding]);
 
-            // GlassVisibility="{Binding ElementName=viewerPanel, Path=HasVideo, Converter={StaticResource BooleanToVisibilityConverter}}"
+            // GlassVisibility="{Binding ElementName=viewerPanel, Path=ShowControlGlass, Converter={StaticResource BooleanToVisibilityConverter}}"
             var glassVisibilityProperty = glassLayerType.GetField("GlassVisibilityProperty", BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
                 ?? throw new InvalidOperationException("GlassVisibilityProperty not found.");
 
-            Binding glassVisibilityBinding = new(nameof(HasVideo))
+            Binding glassVisibilityBinding = new(nameof(ShowControlGlass))
             {
                 ElementName = nameof(viewerPanel),
                 Converter = (BooleanToVisibilityConverter)Resources[nameof(BooleanToVisibilityConverter)]

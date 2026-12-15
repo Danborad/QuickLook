@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using QuickLook.Common.Helpers;
 using QuickLook.Common.Plugin;
 using QuickLook.MediaInfo;
 using QuickLook.MediaInfo.Core;
@@ -26,11 +27,13 @@ using System.Windows;
 
 namespace QuickLook.Plugin.VideoViewer;
 
-public sealed class Plugin : IViewer
+public sealed partial class Plugin : IViewer
 {
     private static readonly MediaInfoNative _mediaInfo;
 
     private ViewerPanel _vp;
+    private string _path;
+    private ContextObject _context;
 
     public int Priority => -3;
 
@@ -108,6 +111,12 @@ public sealed class Plugin : IViewer
 
             context.SetPreferredSizeFit(windowSize, 0.8);
 
+            var hasAudio = !string.IsNullOrWhiteSpace(_mediaInfo.Get(StreamKind.Audio, 0, "Format"));
+            if (hasAudio && SettingHelper.Get("ShowVideoWaveform", false, "QuickLook.Plugin.VideoViewer"))
+            {
+                context.PreferredSize = new Size(context.PreferredSize.Width, context.PreferredSize.Height + 42);
+            }
+
             context.TitlebarAutoHide = true;
             context.Theme = Themes.Dark;
             context.TitlebarBlurVisibility = true;
@@ -127,6 +136,8 @@ public sealed class Plugin : IViewer
 
     public void View(string path, ContextObject context)
     {
+        _path = path;
+        _context = context;
         _vp = new ViewerPanel(context);
 
         context.ViewerContent = _vp;
@@ -140,5 +151,7 @@ public sealed class Plugin : IViewer
     {
         _vp?.Dispose();
         _vp = null;
+        _path = null;
+        _context = null;
     }
 }

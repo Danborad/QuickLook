@@ -67,6 +67,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
     private string _currentMediaPath;
     private double _currentMediaDurationSeconds;
     private CancellationTokenSource _waveformCts;
+    private readonly string _translationFile;
 
     public ViewerPanel(ContextObject context)
     {
@@ -98,13 +99,13 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         // Apply persisted HW/SW mode to the underlying player if supported.
         HardwareAccelerationModeChanged(UseHardwareAcceleration);
 
-        string translationFile = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "Translations.config");
-        buttonPlayPause.ToolTip = TranslationHelper.Get("BTN_PlayPause", translationFile, failsafe: "Play/Pause");
-        buttonLoop.ToolTip = TranslationHelper.Get("BTN_Loop", translationFile, failsafe: "Loop");
-        buttonHardwareAcceleration.ToolTip = TranslationHelper.Get("BTN_HardwareAcceleration", translationFile, failsafe: "Hardware/Software Decoding");
-        buttonMute.ToolTip = TranslationHelper.Get("BTN_Volume", translationFile, failsafe: "Volume");
-        buttonWaveform.ToolTip = TranslationHelper.Get("BTN_Waveform", translationFile, failsafe: "Waveform");
-        buttonTime.ToolTip = TranslationHelper.Get("BTN_Time", translationFile, failsafe: "Time Elapsed/Remaining");
+        _translationFile = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "Translations.config");
+        buttonPlayPause.ToolTip = TranslationHelper.Get("BTN_PlayPause", _translationFile, failsafe: "Play/Pause");
+        buttonLoop.ToolTip = TranslationHelper.Get("BTN_Loop", _translationFile, failsafe: "Loop");
+        UpdateHardwareAccelerationToolTip();
+        buttonMute.ToolTip = TranslationHelper.Get("BTN_Volume", _translationFile, failsafe: "Volume");
+        buttonWaveform.ToolTip = TranslationHelper.Get("BTN_Waveform", _translationFile, failsafe: "Waveform");
+        buttonTime.ToolTip = TranslationHelper.Get("BTN_Time", _translationFile, failsafe: "Time Elapsed/Remaining");
 
         buttonPlayPause.Click += TogglePlayPause;
         buttonLoop.Click += ToggleShouldLoop;
@@ -146,6 +147,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
             if (value == _hasVideo) return;
             _hasVideo = value;
             OnPropertyChanged();
+            NotifyWaveformStateChanged();
         }
     }
 
@@ -157,7 +159,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
             if (value == _hasAudio) return;
             _hasAudio = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(IsWaveformVisible));
+            NotifyWaveformStateChanged();
         }
     }
 
@@ -202,7 +204,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
             if (value == _showWaveform) return;
             _showWaveform = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(IsWaveformVisible));
+            NotifyWaveformStateChanged();
         }
     }
 
@@ -213,11 +215,24 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         {
             if (value == _waveformUnavailable) return;
             _waveformUnavailable = value;
-            OnPropertyChanged(nameof(IsWaveformVisible));
+            NotifyWaveformStateChanged();
         }
     }
 
     public bool IsWaveformVisible => ShowWaveform && HasAudio && !WaveformUnavailable;
+
+    public bool ShowControlGlass => HasVideo && !IsWaveformVisible;
+
+    private void NotifyWaveformStateChanged()
+    {
+        OnPropertyChanged(nameof(IsWaveformVisible));
+        OnPropertyChanged(nameof(ShowControlGlass));
+        if (HasVideo && IsWaveformVisible)
+        {
+            // Clear HoldEnd opacity animation from HideControlStoryboard so docked bar stays visible
+            videoControlContainer.BeginAnimation(OpacityProperty, null);
+        }
+    }
 
     public float[] WaveformPeaks
     {
@@ -344,6 +359,9 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
 
     private void ShowViedoControlContainer(object sender, MouseEventArgs e)
     {
+        if (HasVideo && IsWaveformVisible)
+            return;
+
         var show = (Storyboard)videoControlContainer.FindResource("ShowControlStoryboard");
         if (videoControlContainer.Opacity == 0d || videoControlContainer.Opacity == 1d)
             show.Begin();
@@ -351,7 +369,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
 
     private void AutoHideViedoControlContainer(object sender, EventArgs e)
     {
-        if (!HasVideo)
+        if (!HasVideo || IsWaveformVisible)
             return;
 
         if (videoControlContainer.IsMouseOver)
@@ -507,6 +525,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
     {
         UseHardwareAcceleration = !UseHardwareAcceleration;
         SettingHelper.Set("UseHardwareAcceleration", UseHardwareAcceleration, "QuickLook.Plugin.VideoViewer");
+        UpdateHardwareAccelerationToolTip();
         HardwareAccelerationModeChanged(UseHardwareAcceleration);
     }
 
@@ -554,6 +573,15 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
                     WaveformUnavailable = true;
             }));
         }, ct);
+    }
+
+    private void UpdateHardwareAccelerationToolTip()
+    {
+        buttonHardwareAcceleration.ToolTip = UseHardwareAcceleration
+            ? TranslationHelper.Get("BTN_HardwareAcceleration_Hardware", _translationFile,
+                failsafe: "Hardware decoding is on (click to switch to software)")
+            : TranslationHelper.Get("BTN_HardwareAcceleration_Software", _translationFile,
+                failsafe: "Software decoding is on (click to switch to hardware)");
     }
 
     private void HardwareAccelerationModeChanged(bool enable)

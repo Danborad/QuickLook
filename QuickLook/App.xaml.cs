@@ -18,6 +18,7 @@
 using Microsoft.Win32;
 using QuickLook.Common.Helpers;
 using QuickLook.Helpers;
+using QuickLook.Interop;
 using QuickLook.NativeMethods;
 using System;
 using System.Collections.Generic;
@@ -33,6 +34,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Violeta.Appearance;
+using Wpf.Ui.Violeta.Win32;
 
 namespace QuickLook;
 
@@ -68,8 +70,8 @@ public partial class App : Application
         {
             try
             {
-                // Register an AppUserModelID so the media flyout identifies QuickLook
-                AppUserModel.Register("QuickLook", "QuickLook");
+                // Register an AppUserModelID before any window is created so the media flyout identifies QuickLook.
+                AppUserModel.SetProcessAppUserModelId("QuickLook");
             }
             catch (Exception e)
             {
@@ -136,6 +138,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         if (!EnsureOSVersion()
+         || !EnsureContextMenuRegistration(e.Args)
          || !EnsureFirstInstance(e.Args)
          || !EnsureFolderWritable(SettingHelper.LocalDataPath))
         {
@@ -143,6 +146,8 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        EnsureAppUserModelShortcut();
 
         RunListener(e);
 
@@ -247,8 +252,8 @@ public partial class App : Application
         // Therefore, the time-consuming initialization code can't be placed before `OnStartup`
         base.OnStartup(e);
 
-        // Set initial theme based on system settings
-        ThemeManager.Apply(OSThemeHelper.AppsUseDarkTheme() ? ApplicationTheme.Dark : ApplicationTheme.Light);
+        // Set initial theme based on system or user settings
+        SetTheme(AppThemeHelper.GetSavedThemeMode());
 
         // Tear down SystemEvents before Windows kills the process on shutdown.
         // https://github.com/QL-Win/QuickLook/issues/1782
@@ -261,6 +266,7 @@ public partial class App : Application
         CheckUpdate();
 
         CheckAndRegisterPluginIcon();
+        ContextMenuRegistration.EnsureRegistered();
     }
 
     private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
@@ -284,9 +290,11 @@ public partial class App : Application
         _isRunning.ReleaseMutex();
 
         PipeServerManager.GetInstance().Dispose();
+        InteropServer.GetInstance().Dispose();
         TrayIconManager.GetInstance().Dispose();
         KeystrokeDispatcher.GetInstance().Dispose();
         ViewWindowManager.GetInstance().Dispose();
+        ShellItemHelper.FlushPendingCleanup();
     }
 
     /// <summary>
@@ -340,6 +348,23 @@ public partial class App : Application
         return false;
     }
 
+    private bool EnsureContextMenuRegistration(string[] args)
+    {
+        if (!args.Any(arg => string.Equals(arg, "/register-context-menu", StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        try
+        {
+            ContextMenuRegistration.RegisterSynchronously();
+        }
+        catch (Exception ex)
+        {
+            ProcessHelper.WriteLog(ex.ToString());
+        }
+
+        return false;
+    }
+
     private bool EnsureFolderWritable(string folder)
     {
         try
@@ -383,9 +408,19 @@ public partial class App : Application
             }
         }
 
-        // Second instance: duplicate
-        MessageBox.Show(TranslationHelper.Get("APP_SECOND_TEXT"), TranslationHelper.Get("APP_SECOND"),
-            MessageBoxButton.OK, MessageBoxImage.Information);
+        // Second instance: duplicate. Theme only this dialog so the preview CLI path stays fast.
+        TaskDialog.SetTheme(AppThemeHelper.GetSavedThemeMode() switch
+        {
+            AppThemeMode.Dark => TaskDialogTheme.Dark,
+            AppThemeMode.Light => TaskDialogTheme.Light,
+            _ => TaskDialogTheme.System,
+        });
+
+        TaskDialogMessageBox.Show(
+            TranslationHelper.Get("APP_SECOND_TEXT"),
+            TranslationHelper.Get("APP_SECOND"),
+            NativeMessageBoxButton.OK,
+            NativeMessageBoxImage.Information);
 
         return false;
     }
@@ -408,6 +443,27 @@ public partial class App : Application
         _ = Task.Delay(3000).ContinueWith(_ => PluginIconRegistrationHelper.CheckAndRegisterPluginIcon());
     }
 
+    private static void EnsureAppUserModelShortcut()
+    {
+        // Portable builds never create a Start menu shortcut.
+        // Installed builds create it at most once; if the user deletes it, do not recreate it.
+        if (IsUWP || IsPortable)
+            return;
+
+        try
+        {
+            if (SettingHelper.Get("AppUserModelShortcutProvisioned", false))
+                return;
+
+            if (AppUserModel.EnsureShortcut("QuickLook", "QuickLook"))
+                SettingHelper.Set("AppUserModelShortcutProvisioned", true);
+        }
+        catch (Exception e)
+        {
+            ProcessHelper.WriteLog(e.ToString());
+        }
+    }
+
     private void RunListener(StartupEventArgs e)
     {
         TrayIconManager.Start();
@@ -423,5 +479,11 @@ public partial class App : Application
         ViewWindowManager.GetInstance();
         KeystrokeDispatcher.GetInstance();
         PipeServerManager.GetInstance();
+        InteropServer.GetInstance();
+    }
+
+    public static void SetTheme(AppThemeMode theme)
+    {
+        ThemeManager.Apply(AppThemeHelper.IsDarkMode(theme) ? ApplicationTheme.Dark : ApplicationTheme.Light);
     }
 }

@@ -132,11 +132,17 @@ public partial class ViewerWindow : Window
         buttonWindowStatus.Click += (_, _) =>
             WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
+        buttonMinimizeWindow.Click += (_, _) => WindowState = WindowState.Minimized;
+
         buttonShare.Click += (_, _) => ShareHelper.Share(_path, this);
         buttonOpenWith.Click += (_, _) => ShareHelper.Share(_path, this, true);
         buttonMediaInfo.Click += (_, _) => _standaloneInfoViewer?.ShowStandalone(_path);
 
         buttonReload.Visibility = SettingHelper.Get("ShowReload", false) ? Visibility.Visible : Visibility.Collapsed;
+        buttonMinimizeWindow.Visibility =
+            ShowInTaskbar && !SettingHelper.Get("CloseOnLostFocus", false)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
         moreItemReload.Click += (_, _) =>
         {
@@ -162,6 +168,9 @@ public partial class ViewerWindow : Window
         };
 
         // Set UI translations
+        buttonMinimizeWindow.ToolTip = TranslationHelper.Get("MW_Minimize");
+        System.Windows.Automation.AutomationProperties.SetName(buttonMinimizeWindow,
+            TranslationHelper.Get("MW_Minimize"));
         buttonTop.ToolTip = TranslationHelper.Get("MW_StayTop");
         buttonPin.ToolTip = TranslationHelper.Get("MW_PreventClosing");
         buttonOpenWith.ToolTip = TranslationHelper.Get("MW_OpenWithMenu");
@@ -187,6 +196,8 @@ public partial class ViewerWindow : Window
         base.OnSourceInitialized(e);
 
         WindowHelper.RemoveWindowControls(this);
+
+        EnableSnapLayout();
 
         ApplyWindowBackgroundEffects();
     }
@@ -525,7 +536,7 @@ public partial class ViewerWindow : Window
         if (!ContextObject.TitlebarOverlap)
             return;
 
-        if (windowCaptionContainer.IsMouseOver)
+        if (windowCaptionContainer.IsMouseOver || _isMaximizeButtonHovered)
             return;
 
         var hide = (Storyboard)windowCaptionContainer.FindResource("HideCaptionContainerStoryboard");

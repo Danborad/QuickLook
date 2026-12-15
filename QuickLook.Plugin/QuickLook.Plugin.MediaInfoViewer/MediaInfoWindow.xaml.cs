@@ -28,6 +28,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace QuickLook.Plugin.MediaInfoViewer;
 
@@ -51,7 +52,7 @@ public partial class MediaInfoWindow : Window
             Icon = icon;
 
         var context = new ContextObject { Source = this };
-        var isDark = OSThemeHelper.AppsUseDarkTheme();
+        var isDark = AppThemeHelper.IsDarkMode();
 
         if (isDark)
         {
@@ -103,32 +104,65 @@ public partial class MediaInfoWindow : Window
         };
     }
 
-    public static void ShowForPath(string path, Func<string, string> informFunc)
+    public static void ShowForPath(string path, Func<string, string> informFunc, Window sourceWindow = null)
     {
         if (string.IsNullOrWhiteSpace(path) || informFunc == null)
             return;
 
         void OpenOnUiThread()
         {
+            var topmost = ShouldBeTopmost(sourceWindow);
             if (OpenWindows.TryGetValue(path, out var existing))
             {
                 if (existing.WindowState == WindowState.Minimized)
                     existing.WindowState = WindowState.Normal;
-                existing.Show();
-                existing.Activate();
+                BringWindowToFront(existing, topmost);
                 return;
             }
 
             var win = new MediaInfoWindow(path, informFunc);
             OpenWindows[path] = win;
-            win.Show();
-            win.Activate();
+            BringWindowToFront(win, topmost);
         }
 
         if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
             Application.Current.Dispatcher.BeginInvoke(new Action(OpenOnUiThread));
         else
             OpenOnUiThread();
+    }
+
+    private static bool ShouldBeTopmost(Window sourceWindow = null)
+    {
+        if (sourceWindow?.Topmost == true || SettingHelper.Get("Topmost", false))
+            return true;
+
+        if (Application.Current != null)
+        {
+            foreach (Window win in Application.Current.Windows)
+            {
+                if (win != null && win.IsVisible && win.Topmost && win is not MediaInfoWindow)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void BringWindowToFront(MediaInfoWindow win, bool topmost)
+    {
+        win.Topmost = topmost;
+        win.Show();
+        win.BringToFront(topmost);
+        win.Activate();
+        // Prevent click release on ViewerWindow title bar from pulling focus/z-order back
+        win.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!win.IsVisible)
+                return;
+            win.Topmost = topmost;
+            win.BringToFront(topmost);
+            win.Activate();
+        }), DispatcherPriority.Input);
     }
 
     private void OnPanelDrop(object sender, DragEventArgs e)
@@ -150,8 +184,7 @@ public partial class MediaInfoWindow : Window
             {
                 if (targetWindow.WindowState == WindowState.Minimized)
                     targetWindow.WindowState = WindowState.Normal;
-                targetWindow.Show();
-                targetWindow.Activate();
+                BringWindowToFront(targetWindow, ShouldBeTopmost());
                 targetWindow._panel.Text = targetWindow.SafeInform(newPath);
                 return;
             }

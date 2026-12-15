@@ -23,8 +23,14 @@
         </ResourceDictionary>
     </UserControl.Resources>
     <Grid MouseLeftButtonDown="Panel_MouseLeftButtonDown">
-        <mediakit:MediaUriElement x:Name="mediaElement" />
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <mediakit:MediaUriElement x:Name="mediaElement" Grid.Row="0" />
         <Grid x:Name="coverArtPersenter"
+              Grid.Row="0"
+              Grid.RowSpan="2"
               Background="{StaticResource MainWindowBackground}"
               ClipToBounds="True">
             <Grid.Style>
@@ -125,8 +131,10 @@
               VerticalAlignment="Bottom">
             <Grid.Style>
                 <Style TargetType="Grid">
+                    <Setter Property="Grid.Row" Value="0" />
                     <Setter Property="Height" Value="32" />
                     <Setter Property="Opacity" Value="1" />
+                    <Setter Property="Background" Value="Transparent" />
                     <Style.Triggers>
                         <DataTrigger Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="True">
                             <Setter Property="Opacity" Value="0" />
@@ -134,6 +142,15 @@
                         <DataTrigger Binding="{Binding IsWaveformVisible, ElementName=viewerPanel}" Value="True">
                             <Setter Property="Height" Value="42" />
                         </DataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasVideo, ElementName=viewerPanel}" Value="True" />
+                                <Condition Binding="{Binding IsWaveformVisible, ElementName=viewerPanel}" Value="True" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Grid.Row" Value="1" />
+                            <Setter Property="Opacity" Value="1" />
+                            <Setter Property="Background" Value="#FF1C1C1C" />
+                        </MultiDataTrigger>
                     </Style.Triggers>
                 </Style>
             </Grid.Style>
@@ -202,7 +219,7 @@
                 <Button x:Name="buttonHardwareAcceleration"
                         DockPanel.Dock="Left"
                         Style="{StaticResource HardwareAccelerationButtonStyle}"
-                        ToolTip="Hardware/Software Decoding"
+                        ToolTip="Software decoding is on (click to switch to hardware)"
                         Visibility="{Binding HasVideo, ElementName=viewerPanel, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <TextBlock VerticalAlignment="Center">
                         <TextBlock.Style>
@@ -340,6 +357,8 @@
             </DockPanel>
         </Grid>
         <Grid x:Name="volumeSliderLayer"
+              Grid.Row="0"
+              Grid.RowSpan="2"
               Background="Transparent"
               Visibility="Collapsed">
             <Grid Width="130"

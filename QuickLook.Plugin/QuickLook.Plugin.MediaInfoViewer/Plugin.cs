@@ -15,7 +15,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-using QuickLook.Common.Helpers;
 using QuickLook.Common.Plugin;
 using QuickLook.Common.Plugin.MoreMenu;
 using QuickLook.MediaInfo;
@@ -71,7 +70,7 @@ public sealed partial class Plugin : IViewer, IMoreMenuExtended, IStandaloneInfo
     public void View(string path, ContextObject context)
     {
         _tvp = new MediaInfoTablePanel(Inform(path), context);
-        AssignHighlightingManager(_tvp, context);
+        AssignHighlightingManager(_tvp);
 
         _tvp.Tag = context;
         _tvp.Drop += OnDrop;
@@ -105,7 +104,19 @@ public sealed partial class Plugin : IViewer, IMoreMenuExtended, IStandaloneInfo
         _tvp = null!;
     }
 
-    private static string Inform(string path)
+    /// <summary>
+    /// Opens MediaInfo for <paramref name="path"/> in a separate window owned by <paramref name="owner"/>.
+    /// The active preview is left in place.
+    /// </summary>
+    public static void ShowStandalone(string path, Window owner)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return;
+
+        MediaInfoWindow.ShowForPath(path, Inform, owner);
+    }
+
+    internal static string Inform(string path)
     {
         using MediaInfoNative lib = new();
 
@@ -139,22 +150,10 @@ public sealed partial class Plugin : IViewer, IMoreMenuExtended, IStandaloneInfo
         return lib.Inform();
     }
 
-    private void AssignHighlightingManager(Control panel, ContextObject context)
+    private static void AssignHighlightingManager(Control panel)
     {
-        var isDark = OSThemeHelper.AppsUseDarkTheme();
-
-        if (isDark)
-        {
-            context.Theme = Themes.Dark;
-            panel.Background = Brushes.Transparent;
-            panel.SetResourceReference(Control.ForegroundProperty, "WindowTextForeground");
-        }
-        else
-        {
-            context.Theme = Themes.Light;
-            panel.Background = OSThemeHelper.AppsUseDarkTheme()
-                ? new SolidColorBrush(Color.FromArgb(175, 255, 255, 255))
-                : Brushes.Transparent;
-        }
+        // Leave context.Theme unset so the window keeps following the QuickLook theme
+        panel.Background = Brushes.Transparent;
+        panel.SetResourceReference(Control.ForegroundProperty, "WindowTextForeground");
     }
 }

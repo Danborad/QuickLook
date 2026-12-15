@@ -1,4 +1,4 @@
-﻿// Copyright © 2017-2026 QL-Win Contributors
+// Copyright © 2017-2026 QL-Win Contributors
 //
 // This file is part of QuickLook program.
 //
@@ -44,7 +44,7 @@ public partial class ViewerWindow
 {
     internal void Run()
     {
-        if (string.IsNullOrEmpty(_path))
+        if (string.IsNullOrEmpty(_path) || NativeMethods.VirtualItemInfo.IsVirtual(_path))
             return;
 
         try
@@ -357,8 +357,11 @@ public partial class ViewerWindow
         {
             try
             {
-                // Avoid main thread scheduling lag
-                if (Plugin is null) return;
+                // Avoid main thread scheduling lag. The window may have moved to another path while
+                // this callback was queued, for example when a "Preparing preview…" placeholder has
+                // already been replaced by the materialized preview; never call the new plugin with
+                // the old path.
+                if (Plugin is null || !string.Equals(_path, path, StringComparison.Ordinal)) return;
 
                 Plugin.View(path, ContextObject);
 
@@ -366,6 +369,7 @@ public partial class ViewerWindow
                 ClearMoreMenuUnpin();
                 _standaloneInfoViewer = null;
                 buttonMediaInfo.Visibility = Visibility.Collapsed;
+                if (NativeMethods.VirtualItemInfo.IsVirtual(_path)) return;
                 foreach (var plugin in
                     PluginManager.GetInstance().LoadedPlugins
                         .Where(p => !PluginManager.GetInstance().IsPluginDisabled(p))
@@ -491,8 +495,18 @@ public partial class ViewerWindow
 
     private void SetOpenWithButtonAndPath()
     {
-        // Share icon
-        buttonShare.Visibility = ShareHelper.IsShareSupported(_path) ? Visibility.Visible : Visibility.Collapsed;
+        var isVirtual = NativeMethods.VirtualItemInfo.IsVirtual(_path);
+
+        buttonReload.Visibility = !isVirtual && SettingHelper.Get("ShowReload", false) ? Visibility.Visible : Visibility.Collapsed;
+        buttonMore.Visibility = !isVirtual ? Visibility.Visible : Visibility.Collapsed;
+        buttonOpen.Visibility = !isVirtual ? Visibility.Visible : Visibility.Collapsed;
+        buttonOpenWith.Visibility = !isVirtual ? Visibility.Visible : Visibility.Collapsed;
+        buttonShare.Visibility = !isVirtual && ShareHelper.IsShareSupported(_path) ? Visibility.Visible : Visibility.Collapsed;
+        if (isVirtual)
+            buttonMediaInfo.Visibility = Visibility.Collapsed;
+
+        if (isVirtual)
+            return;
 
         // Open icon
         if (Directory.Exists(_path))
